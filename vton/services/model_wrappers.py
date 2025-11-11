@@ -7,6 +7,7 @@ import sys
 import torch
 from PIL import Image
 import numpy as np
+import cv2
 from typing import Callable, Optional
 from pathlib import Path
 
@@ -36,307 +37,91 @@ def _patch_encoder_decoder_cache():
 _patch_encoder_decoder_cache()
 
 # Add project paths to sys.path
-CATVTON_PATH = '/root/CatVTON'
-OOTDIFFUSION_PATH = '/root/OOTDiffusion'
 IDMVTON_PATH = '/root/IDM-VTON'
+CATVTON_PATH = ''
+OOTDIFFUSION_PATH = ''
 
-
-class CatVTONWrapper:
-    """Wrapper for CatVTON model"""
+def change_cloth_color(cloth_image: Image.Image, color: Optional[str] = None) -> Image.Image:
+    """
+    Change the color of a cloth image using HSV hue shifting based on hexadecimal color code.
     
-    _instance = None
-    _initialized = False
+    Args:
+        cloth_image: PIL Image of the cloth
+        color: Hexadecimal color code (e.g., '#FF0000' or 'FF0000'), 
+               or None/empty/'none' to skip color change
     
-    def __new__(cls):
-        if cls._instance is None:
-            cls._instance = super(CatVTONWrapper, cls).__new__(cls)
-        return cls._instance
+    Returns:
+        PIL Image with changed color
+    """
+    if color is None or color == '' or str(color).lower() == 'none':
+        return cloth_image
     
-    def __init__(self):
-        if not self._initialized:
-            self.device = 'cuda:0' if torch.cuda.is_available() else 'cpu'
-            self._load_model()
-            CatVTONWrapper._initialized = True
+    # Normalize hex color code
+    hex_color = str(color).upper().lstrip('#')
     
-    def _load_model(self):
-        """Load CatVTON model"""
-        # Lazy imports - only load when model is actually needed
-        # Remove IDM-VTON and OOTDiffusion paths to avoid conflicts
-        paths_to_remove = [IDMVTON_PATH, OOTDIFFUSION_PATH]
-        for path in paths_to_remove:
-            if path in sys.path:
-                sys.path.remove(path)
-        
-        sys.path.insert(0, CATVTON_PATH)
-        from model.pipeline import CatVTONPipeline
-        from model.cloth_masker import AutoMasker
-        from diffusers.image_processor import VaeImageProcessor
-        from utils import resize_and_crop, resize_and_padding
-        
-        print("Loading CatVTON model...")
-        base_model_path = "booksforcharlie/stable-diffusion-inpainting"
-        resume_path = "zhengchong/CatVTON"
-        
-        self.pipeline = CatVTONPipeline(
-            base_ckpt=base_model_path,
-            attn_ckpt=resume_path,
-            attn_ckpt_version="mix",
-            weight_dtype=torch.bfloat16 if torch.cuda.is_available() else torch.float32,
-            device=self.device,
-            skip_safety_check=True
-        )
-        
-        # Load mask processor
-        self.mask_processor = VaeImageProcessor(
-            vae_scale_factor=8, 
-            do_normalize=False, 
-            do_binarize=True, 
-            do_convert_grayscale=True
-        )
-        
-        # Store resize functions
-        self.resize_and_crop = resize_and_crop
-        self.resize_and_padding = resize_and_padding
-        
-        # Load AutoMasker - try to load from repo path or use default
-        try:
-            from huggingface_hub import snapshot_download
-            repo_path = snapshot_download(repo_id=resume_path)
-            densepose_path = os.path.join(repo_path, "DensePose")
-            schp_path = os.path.join(repo_path, "SCHP")
-        except:
-            # Fallback to local paths
-            repo_path = os.path.join(CATVTON_PATH, "model")
-            densepose_path = os.path.join(repo_path, "DensePose")
-            schp_path = os.path.join(repo_path, "SCHP")
-        
-        self.automasker = AutoMasker(
-            densepose_ckpt=densepose_path,
-            schp_ckpt=schp_path,
-            device=self.device,
-        )
-        
-        print("CatVTON model loaded successfully!")
+    # Validate hex color code (must be 6 hex digits)
+    if len(hex_color) != 6 or not all(c in '0123456789ABCDEF' for c in hex_color):
+        # Invalid hex code, return original image
+        return cloth_image
     
-    def generate(
-        self,
-        person_image: Image.Image,
-        cloth_image: Image.Image,
-        cloth_type: str = "upper",
-        num_inference_steps: int = 50,
-        guidance_scale: float = 2.5,
-        seed: int = 42,
-        progress_callback: Optional[Callable[[float], None]] = None,
-    ) -> Image.Image:
-        """
-        Generate virtual try-on image
-        
-        Args:
-            person_image: PIL Image of person
-            cloth_image: PIL Image of cloth
-            cloth_type: Type of cloth (upper, lower, overall)
-            num_inference_steps: Number of inference steps
-            guidance_scale: Guidance scale
-            seed: Random seed
-            progress_callback: Callback function for progress updates (0-100)
-            
-        Returns:
-            Generated PIL Image
-        """
-        if progress_callback:
-            progress_callback(10)
-        
-        # Resize images
-        person_image = self.resize_and_crop(person_image, (768, 1024))
-        cloth_image = self.resize_and_padding(cloth_image, (768, 1024))
-        
-        if progress_callback:
-            progress_callback(20)
-        
-        # Generate mask
-        mask = self.automasker(person_image, cloth_type)['mask']
-        mask = self.mask_processor.blur(mask, blur_factor=9)
-        
-        if progress_callback:
-            progress_callback(30)
-        
-        # Generate image
-        generator = torch.Generator(device=self.device).manual_seed(seed) if seed != -1 else None
-        
-        # Simulate progress during generation
-        def progress_wrapper(step, total_steps):
-            if progress_callback:
-                progress = 30 + (step / total_steps) * 60
-                progress_callback(progress)
-        
-        result_image = self.pipeline(
-            image=person_image,
-            condition_image=cloth_image,
-            mask=mask,
-            num_inference_steps=num_inference_steps,
-            guidance_scale=guidance_scale,
-            generator=generator,
-            height=1024,
-            width=768,
-        )[0]
-        
-        if progress_callback:
-            progress_callback(100)
-        
-        return result_image
-
-
-class OOTDiffusionWrapper:
-    """Wrapper for OOTDiffusion model"""
+    # Convert hex to RGB
+    r = int(hex_color[0:2], 16) / 255.0
+    g = int(hex_color[2:4], 16) / 255.0
+    b = int(hex_color[4:6], 16) / 255.0
     
-    _instance_hd = None
-    _instance_dc = None
-    _initialized_hd = False
-    _initialized_dc = False
+    # Convert RGB to HSV to get target hue
+    rgb_array = np.array([[[r, g, b]]], dtype=np.float32)
+    bgr_array = cv2.cvtColor(rgb_array, cv2.COLOR_RGB2BGR)
+    hsv_target = cv2.cvtColor(bgr_array, cv2.COLOR_BGR2HSV)
+    target_hue = float(hsv_target[0, 0, 0])
     
-    def __init__(self, model_type='hd'):
-        self.model_type = model_type
-        if model_type == 'hd':
-            if not OOTDiffusionWrapper._initialized_hd:
-                self._load_model_hd()
-                OOTDiffusionWrapper._initialized_hd = True
-                OOTDiffusionWrapper._instance_hd = self
-            else:
-                self.model = OOTDiffusionWrapper._instance_hd.model
-                self.openpose_model = OOTDiffusionWrapper._instance_hd.openpose_model
-                self.parsing_model = OOTDiffusionWrapper._instance_hd.parsing_model
-        else:  # dc
-            if not OOTDiffusionWrapper._initialized_dc:
-                self._load_model_dc()
-                OOTDiffusionWrapper._initialized_dc = True
-                OOTDiffusionWrapper._instance_dc = self
-            else:
-                self.model = OOTDiffusionWrapper._instance_dc.model
-                self.openpose_model = OOTDiffusionWrapper._instance_dc.openpose_model
-                self.parsing_model = OOTDiffusionWrapper._instance_dc.parsing_model
+    # Convert PIL Image to numpy array (RGB)
+    cloth_array = np.array(cloth_image.convert('RGB'))
     
-    def _load_model_hd(self):
-        """Load OOTDiffusion HD model"""
-        # Lazy imports - only load when model is actually needed
-        # Remove CatVTON and IDM-VTON paths to avoid conflicts
-        paths_to_remove = [CATVTON_PATH, IDMVTON_PATH]
-        for path in paths_to_remove:
-            if path in sys.path:
-                sys.path.remove(path)
-        
-        sys.path.insert(0, OOTDIFFUSION_PATH)
-        sys.path.insert(0, os.path.join(OOTDIFFUSION_PATH, 'run'))
-        from ootd.inference_ootd_hd import OOTDiffusionHD
-        from preprocess.openpose.run_openpose import OpenPose
-        from preprocess.humanparsing.run_parsing import Parsing
-        
-        print("Loading OOTDiffusion HD model...")
-        self.model = OOTDiffusionHD(0)
-        self.openpose_model = OpenPose(0)
-        self.parsing_model = Parsing(0)
-        print("OOTDiffusion HD model loaded successfully!")
+    # Convert RGB to BGR for OpenCV
+    cloth_bgr = cv2.cvtColor(cloth_array, cv2.COLOR_RGB2BGR)
     
-    def _load_model_dc(self):
-        """Load OOTDiffusion DC model"""
-        # Lazy imports - only load when model is actually needed
-        # Remove CatVTON and IDM-VTON paths to avoid conflicts
-        paths_to_remove = [CATVTON_PATH, IDMVTON_PATH]
-        for path in paths_to_remove:
-            if path in sys.path:
-                sys.path.remove(path)
-        
-        sys.path.insert(0, OOTDIFFUSION_PATH)
-        sys.path.insert(0, os.path.join(OOTDIFFUSION_PATH, 'run'))
-        from ootd.inference_ootd_dc import OOTDiffusionDC
-        from preprocess.openpose.run_openpose import OpenPose
-        from preprocess.humanparsing.run_parsing import Parsing
-        
-        print("Loading OOTDiffusion DC model...")
-        self.model = OOTDiffusionDC(0)
-        self.openpose_model = OpenPose(0)
-        self.parsing_model = Parsing(0)
-        print("OOTDiffusion DC model loaded successfully!")
+    # Convert to HSV
+    hsv = cv2.cvtColor(cloth_bgr, cv2.COLOR_BGR2HSV)
     
-    def generate(
-        self,
-        person_image: Image.Image,
-        cloth_image: Image.Image,
-        category: str = "upperbody",
-        num_steps: int = 20,
-        image_scale: float = 2.0,
-        seed: int = -1,
-        progress_callback: Optional[Callable[[float], None]] = None,
-    ) -> Image.Image:
-        """
-        Generate virtual try-on image
-        
-        Args:
-            person_image: PIL Image of person
-            cloth_image: PIL Image of cloth
-            category: Category (upperbody, lowerbody, dress)
-            num_steps: Number of inference steps
-            image_scale: Image guidance scale
-            seed: Random seed
-            progress_callback: Callback function for progress updates (0-100)
-            
-        Returns:
-            Generated PIL Image
-        """
-        if progress_callback:
-            progress_callback(10)
-        
-        # Resize images
-        garm_img = cloth_image.resize((768, 1024))
-        vton_img = person_image.resize((768, 1024))
-        
-        if progress_callback:
-            progress_callback(20)
-        
-        # Get keypoints and parsing
-        keypoints = self.openpose_model(vton_img.resize((384, 512)))
-        model_parse, _ = self.parsing_model(vton_img.resize((384, 512)))
-        
-        if progress_callback:
-            progress_callback(30)
-        
-        # Get mask
-        from utils_ootd import get_mask_location
-        
-        category_dict_utils = ['upper_body', 'lower_body', 'dresses']
-        category_idx = {'upperbody': 0, 'lowerbody': 1, 'dress': 2}.get(category, 0)
-        
-        mask, mask_gray = get_mask_location(
-            self.model_type, 
-            category_dict_utils[category_idx], 
-            model_parse, 
-            keypoints
-        )
-        mask = mask.resize((768, 1024), Image.NEAREST)
-        mask_gray = mask_gray.resize((768, 1024), Image.NEAREST)
-        
-        masked_vton_img = Image.composite(mask_gray, vton_img, mask)
-        
-        if progress_callback:
-            progress_callback(40)
-        
-        # Generate image
-        images = self.model(
-            model_type=self.model_type,
-            category=category,
-            image_garm=garm_img,
-            image_vton=masked_vton_img,
-            mask=mask,
-            image_ori=vton_img,
-            num_samples=1,
-            num_steps=num_steps,
-            image_scale=image_scale,
-            seed=seed,
-        )
-        
-        if progress_callback:
-            progress_callback(100)
-        
-        return images[0]
+    # Calculate the dominant current hue (using median for better results)
+    # Get pixels with sufficient saturation to avoid grayscale areas
+    sat_mask = hsv[..., 1] > 20  # Only consider pixels with sufficient saturation
+    if np.any(sat_mask):
+        current_hue = np.median(hsv[..., 0][sat_mask])
+    else:
+        current_hue = np.median(hsv[..., 0])
+    
+    # Calculate shift needed to reach target hue
+    # Handle wrap-around correctly by finding shortest path
+    diff = target_hue - current_hue
+    # Normalize to [-90, 90] range for shortest path
+    if diff > 90:
+        hue_shift = diff - 180
+    elif diff < -90:
+        hue_shift = diff + 180
+    else:
+        hue_shift = diff
+    
+    # Apply hue shift to all pixels
+    # Only shift pixels with sufficient saturation to preserve grayscale areas
+    hsv_new = hsv.copy()
+    hsv_new[..., 0] = (hsv[..., 0] + hue_shift) % 180
+    # Preserve low-saturation pixels (grayscale/white/black areas)
+    low_sat_mask = hsv[..., 1] < 20
+    hsv_new[..., 0][low_sat_mask] = hsv[..., 0][low_sat_mask]
+    hsv = hsv_new
+    
+    # Convert back to BGR
+    recolored_bgr = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
+    
+    # Convert BGR to RGB
+    recolored_rgb = cv2.cvtColor(recolored_bgr, cv2.COLOR_BGR2RGB)
+    
+    # Convert back to PIL Image
+    recolored_image = Image.fromarray(recolored_rgb)
+    
+    return recolored_image
 
 
 class IDMVTONWrapper:
@@ -515,6 +300,7 @@ class IDMVTONWrapper:
         denoise_steps: int = 30,
         seed: int = 42,
         use_auto_mask: bool = True,
+        category: str = "upperbody",
         progress_callback: Optional[Callable[[float], None]] = None,
     ) -> Image.Image:
         """
@@ -527,6 +313,7 @@ class IDMVTONWrapper:
             denoise_steps: Number of denoising steps
             seed: Random seed
             use_auto_mask: Use auto-generated mask
+            category: Category (upperbody, lowerbody, dress)
             progress_callback: Callback function for progress updates (0-100)
             
         Returns:
@@ -564,7 +351,14 @@ class IDMVTONWrapper:
         if use_auto_mask:
             keypoints = self.openpose_model(human_img.resize((384, 512)))
             model_parse, _ = self.parsing_model(human_img.resize((384, 512)))
-            mask, mask_gray = self.idm_get_mask_location('hd', "upper_body", model_parse, keypoints)
+            # Map category to mask location
+            category_map = {
+                'upperbody': 'upper_body',
+                'lowerbody': 'lower_body',
+                'dress': 'dresses'
+            }
+            mask_category = category_map.get(category, 'upper_body')
+            mask, mask_gray = self.idm_get_mask_location('hd', mask_category, model_parse, keypoints)
             mask = mask.resize((768, 1024))
         else:
             # Use a default mask if auto_mask is disabled

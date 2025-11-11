@@ -10,3 +10,5 @@ urlpatterns = [
     path('health/', views.HealthCheckView.as_view(), name='health'),
 ]
 
+
+

@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Virtual Try-On with Color Changer</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: white;
+            border-radius: 20px;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+            padding: 40px;
+        }
+
+        h1 {
+            text-align: center;
+            color: #333;
+            margin-bottom: 10px;
+            font-size: 2.5em;
+        }
+
+        .subtitle {
+            text-align: center;
+            color: #666;
+            margin-bottom: 40px;
+            font-size: 1.1em;
+        }
+
+        .upload-section {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 30px;
+            margin-bottom: 40px;
+        }
+
+        .upload-box {
+            border: 3px dashed #667eea;
+            border-radius: 15px;
+            padding: 30px;
+            text-align: center;
+            background: #f8f9ff;
+            transition: all 0.3s ease;
+        }
+
+        .upload-box:hover {
+            border-color: #764ba2;
+            background: #f0f2ff;
+        }
+
+        .upload-box.dragover {
+            border-color: #764ba2;
+            background: #e8ebff;
+        }
+
+        .upload-box img {
+            max-width: 100%;
+            max-height: 300px;
+            border-radius: 10px;
+            margin-top: 15px;
+            box-shadow: 0 5px 15px rgba(0, 0, 0, 0.1);
+        }
+
+        .upload-label {
+            font-size: 1.2em;
+            color: #667eea;
+            font-weight: bold;
+            margin-bottom: 15px;
+            display: block;
+        }
+
+        .file-input {
+            display: none;
+        }
+
+        .upload-btn {
+            background: #667eea;
+            color: white;
+            border: none;
+            padding: 12px 30px;
+            border-radius: 25px;
+            cursor: pointer;
+            font-size: 1em;
+            transition: all 0.3s ease;
+            margin-top: 10px;
+        }
+
+        .upload-btn:hover {
+            background: #764ba2;
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+        }
+
+        .color-picker-section {
+            margin-bottom: 40px;
+            padding: 30px;
+            background: #f8f9ff;
+            border-radius: 15px;
+        }
+
+        .color-picker-title {
+            font-size: 1.5em;
+            color: #333;
+            margin-bottom: 20px;
+            text-align: center;
+        }
+
+        .color-palette {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
+            gap: 15px;
+            margin-bottom: 20px;
+        }
+
+        .color-option {
+            width: 100%;
+            aspect-ratio: 1;
+            border-radius: 15px;
+            cursor: pointer;
+            border: 4px solid transparent;
+            transition: all 0.3s ease;
+            box-shadow: 0 3px 10px rgba(0, 0, 0, 0.2);
+            position: relative;
+            overflow: hidden;
+        }
+
+        .color-option:hover {
+            transform: scale(1.1);
+            box-shadow: 0 5px 20px rgba(0, 0, 0, 0.3);
+        }
+
+        .color-option.selected {
+            border-color: #333;
+            transform: scale(1.15);
+            box-shadow: 0 0 0 4px rgba(102, 126, 234, 0.3);
+        }
+
+        .color-option::after {
+            content: attr(data-name);
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            background: rgba(0, 0, 0, 0.7);
+            color: white;
+            padding: 5px;
+            font-size: 0.8em;
+            text-transform: capitalize;
+        }
+
+        .color-option.no-color {
+            background: linear-gradient(45deg, #ccc 25%, transparent 25%),
+                        linear-gradient(-45deg, #ccc 25%, transparent 25%),
+                        linear-gradient(45deg, transparent 75%, #ccc 75%),
+                        linear-gradient(-45deg, transparent 75%, #ccc 75%);
+            background-size: 20px 20px;
+            background-position: 0 0, 0 10px, 10px -10px, -10px 0px;
+        }
+
+        .color-option.no-color::after {
+            content: "Original";
+        }
+
+        .model-selection {
+            margin-bottom: 30px;
+            padding: 20px;
+            background: #f8f9ff;
+            border-radius: 15px;
+        }
+
+        .model-selection label {
+            display: block;
+            font-size: 1.2em;
+            color: #333;
+            margin-bottom: 15px;
+            font-weight: bold;
+        }
+
+        .model-select {
+            width: 100%;
+            padding: 15px;
+            border: 2px solid #667eea;
+            border-radius: 10px;
+            font-size: 1em;
+            background: white;
+            color: #333;
+        }
+
+        .generate-btn {
+            width: 100%;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            padding: 20px;
+            border-radius: 15px;
+            font-size: 1.3em;
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            margin-bottom: 30px;
+        }
+
+        .generate-btn:hover:not(:disabled) {
+            transform: translateY(-3px);
+            box-shadow: 0 10px 30px rgba(102, 126, 234, 0.4);
+        }
+
+        .generate-btn:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+
+        .result-section {
+            margin-top: 40px;
+            padding: 30px;
+            background: #f8f9ff;
+            border-radius: 15px;
+            display: none;
+        }
+
+        .result-section.show {
+            display: block;
+        }
+
+        .result-title {
+            font-size: 1.5em;
+            color: #333;
+            margin-bottom: 20px;
+            text-align: center;
+        }
+
+        .result-image {
+            max-width: 100%;
+            border-radius: 15px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+            display: block;
+            margin: 0 auto;
+        }
+
+        .progress-bar {
+            width: 100%;
+            height: 30px;
+            background: #e0e0e0;
+            border-radius: 15px;
+            overflow: hidden;
+            margin: 20px 0;
+            display: none;
+        }
+
+        .progress-bar.show {
+            display: block;
+        }
+
+        .progress-fill {
+            height: 100%;
+            background: linear-gradient(90deg, #667eea 0%, #764ba2 100%);
+            width: 0%;
+            transition: width 0.3s ease;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-weight: bold;
+        }
+
+        .error-message {
+            background: #ffebee;
+            color: #c62828;
+            padding: 15px;
+            border-radius: 10px;
+            margin-top: 20px;
+            display: none;
+        }
+
+        .error-message.show {
+            display: block;
+        }
+
+        @media (max-width: 768px) {
+            .upload-section {
+                grid-template-columns: 1fr;
+            }
+
+            .color-palette {
+                grid-template-columns: repeat(4, 1fr);
+            }
+
+            .container {
+                padding: 20px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎨 Virtual Try-On</h1>
+        <p class="subtitle">Upload images and change cloth colors before trying on</p>
+
+        <div class="upload-section">
+            <div class="upload-box" id="personUploadBox">
+                <label class="upload-label">👤 Person Image</label>
+                <input type="file" id="personImage" class="file-input" accept="image/*">
+                <button class="upload-btn" onclick="document.getElementById('personImage').click()">
+                    Choose Person Image
+                </button>
+                <img id="personPreview" style="display: none;">
+            </div>
+
+            <div class="upload-box" id="clothUploadBox">
+                <label class="upload-label">👕 Cloth Image</label>
+                <input type="file" id="clothImage" class="file-input" accept="image/*">
+                <button class="upload-btn" onclick="document.getElementById('clothImage').click()">
+                    Choose Cloth Image
+                </button>
+                <img id="clothPreview" style="display: none;">
+            </div>
+        </div>
+
+        <div class="color-picker-section">
+            <h2 class="color-picker-title">🎨 Choose Cloth Color</h2>
+            <div class="color-palette" id="colorPalette">
+                <div class="color-option no-color selected" data-color="" data-name="Original"></div>
+                <div class="color-option" data-color="red" data-name="Red" style="background: #ff0000;"></div>
+                <div class="color-option" data-color="orange" data-name="Orange" style="background: #ff8800;"></div>
+                <div class="color-option" data-color="yellow" data-name="Yellow" style="background: #ffdd00;"></div>
+                <div class="color-option" data-color="green" data-name="Green" style="background: #00ff00;"></div>
+                <div class="color-option" data-color="cyan" data-name="Cyan" style="background: #00ffff;"></div>
+                <div class="color-option" data-color="blue" data-name="Blue" style="background: #0088ff;"></div>
+                <div class="color-option" data-color="purple" data-name="Purple" style="background: #8800ff;"></div>
+                <div class="color-option" data-color="pink" data-name="Pink" style="background: #ff00ff;"></div>
+            </div>
+        </div>
+
+        <div class="model-selection">
+            <label for="modelSelect">🤖 Select Model:</label>
+            <select id="modelSelect" class="model-select">
+                <option value="catvton">CatVTON</option>
+                <option value="ootdiffusion">OOTDiffusion</option>
+                <option value="idmvton">IDM-VTON</option>
+            </select>
+        </div>
+
+        <button class="generate-btn" id="generateBtn" onclick="generateTryOn()">
+            ✨ Generate Virtual Try-On
+        </button>
+
+        <div class="progress-bar" id="progressBar">
+            <div class="progress-fill" id="progressFill">0%</div>
+        </div>
+
+        <div class="error-message" id="errorMessage"></div>
+
+        <div class="result-section" id="resultSection">
+            <h2 class="result-title">✨ Result</h2>
+            <img id="resultImage" class="result-image" alt="Result">
+        </div>
+    </div>
+
+    <script>
+        let selectedColor = '';
+        let personFile = null;
+        let clothFile = null;
+
+        // Color picker functionality
+        document.querySelectorAll('.color-option').forEach(option => {
+            option.addEventListener('click', function() {
+                document.querySelectorAll('.color-option').forEach(opt => opt.classList.remove('selected'));
+                this.classList.add('selected');
+                selectedColor = this.getAttribute('data-color') || '';
+            });
+        });
+
+        // Person image upload
+        document.getElementById('personImage').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (file) {
+                personFile = file;
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    const preview = document.getElementById('personPreview');
+                    preview.src = e.target.result;
+                    preview.style.display = 'block';
+                };
+                reader.readAsDataURL(file);
+            }
+        });
+
+        // Cloth image upload
+        document.getElementById('clothImage').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (file) {
+                clothFile = file;
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    const preview = document.getElementById('clothPreview');
+                    preview.src = e.target.result;
+                    preview.style.display = 'block';
+                };
+                reader.readAsDataURL(file);
+            }
+        });
+
+        // Drag and drop functionality
+        ['personUploadBox', 'clothUploadBox'].forEach((boxId, index) => {
+            const box = document.getElementById(boxId);
+            const input = index === 0 ? document.getElementById('personImage') : document.getElementById('clothImage');
+            const preview = index === 0 ? document.getElementById('personPreview') : document.getElementById('clothPreview');
+
+            box.addEventListener('dragover', function(e) {
+                e.preventDefault();
+                box.classList.add('dragover');
+            });
+
+            box.addEventListener('dragleave', function() {
+                box.classList.remove('dragover');
+            });
+
+            box.addEventListener('drop', function(e) {
+                e.preventDefault();
+                box.classList.remove('dragover');
+                const file = e.dataTransfer.files[0];
+                if (file && file.type.startsWith('image/')) {
+                    input.files = e.dataTransfer.files;
+                    if (index === 0) personFile = file;
+                    else clothFile = file;
+                    const reader = new FileReader();
+                    reader.onload = function(e) {
+                        preview.src = e.target.result;
+                        preview.style.display = 'block';
+                    };
+                    reader.readAsDataURL(file);
+                }
+            });
+        });
+
+        // Generate try-on
+        async function generateTryOn() {
+            if (!personFile || !clothFile) {
+                showError('Please upload both person and cloth images');
+                return;
+            }
+
+            const generateBtn = document.getElementById('generateBtn');
+            const progressBar = document.getElementById('progressBar');
+            const progressFill = document.getElementById('progressFill');
+            const resultSection = document.getElementById('resultSection');
+            const errorMessage = document.getElementById('errorMessage');
+
+            // Reset UI
+            generateBtn.disabled = true;
+            generateBtn.textContent = '⏳ Generating...';
+            progressBar.classList.add('show');
+            progressFill.style.width = '0%';
+            progressFill.textContent = '0%';
+            resultSection.classList.remove('show');
+            errorMessage.classList.remove('show');
+
+            const formData = new FormData();
+            formData.append('model_name', document.getElementById('modelSelect').value);
+            formData.append('person_image', personFile);
+            formData.append('cloth_image', clothFile);
+            
+            if (selectedColor) {
+                formData.append('color', selectedColor);
+            }
+
+            try {
+                const response = await fetch('/api/v1/tryon/', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const data = await response.json();
+
+                if (data.success) {
+                    progressFill.style.width = '100%';
+                    progressFill.textContent = '100%';
+                    
+                    const resultImage = document.getElementById('resultImage');
+                    resultImage.src = data.result_image;
+                    resultSection.classList.add('show');
+                } else {
+                    showError(data.error || 'Generation failed');
+                }
+            } catch (error) {
+                showError('Error: ' + error.message);
+            } finally {
+                generateBtn.disabled = false;
+                generateBtn.textContent = '✨ Generate Virtual Try-On';
+            }
+        }
+
+        function showError(message) {
+            const errorMessage = document.getElementById('errorMessage');
+            errorMessage.textContent = message;
+            errorMessage.classList.add('show');
+        }
+    </script>
+</body>
+</html>
+
+
+
+

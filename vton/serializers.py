@@ -8,6 +8,7 @@ class TryOnRequestSerializer(serializers.Serializer):
     """Serializer for try-on request"""
     model_name = serializers.ChoiceField(
         choices=['catvton', 'ootdiffusion', 'idmvton'],
+        default='idmvton',
         help_text="Model name: 'catvton', 'ootdiffusion', or 'idmvton'"
     )
     person_image = serializers.ImageField(
@@ -51,6 +52,34 @@ class TryOnRequestSerializer(serializers.Serializer):
         default=42,
         help_text="Random seed (-1 for random)"
     )
+    color = serializers.CharField(
+        required=False,
+        default="none",
+        allow_blank=True,
+        help_text="Color to change cloth to. Can be a color name (e.g., 'green', 'blue', 'red') or hue shift value (0-180). Default is 'none' to skip color change."
+    )
+    # Garment type parameters (Top, Bottom, Dress)
+    top = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text="Set to true if the garment is a top/upper body clothing"
+    )
+    bottom = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text="Set to true if the garment is a bottom/lower body clothing"
+    )
+    dress = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text="Set to true if the garment is a dress"
+    )
+    clothing_type = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        # default='dress',
+        help_text="Clothing type: 'top', 'bottom', or 'dress'. Alternative to using top/bottom/dress boolean parameters."
+    )
 
 
 class TryOnResponseSerializer(serializers.Serializer):
@@ -63,4 +92,6 @@ class TryOnResponseSerializer(serializers.Serializer):
     )
     message = serializers.CharField(required=False)
     error = serializers.CharField(required=False)
+
+
 

@@ -14,7 +14,7 @@ import json
 
 # Import model_wrappers early to ensure compatibility patches are applied
 # The model_wrappers module patches EncoderDecoderCache for transformers compatibility
-from .services.model_wrappers import CatVTONWrapper, OOTDiffusionWrapper, IDMVTONWrapper
+from .services.model_wrappers import IDMVTONWrapper, change_cloth_color
 
 from .serializers import TryOnRequestSerializer, TryOnResponseSerializer
 
@@ -28,10 +28,13 @@ class TryOnAPIView(APIView):
     parser_classes = [MultiPartParser, FormParser, JSONParser]
     
     def post(self, request, format=None):
+
         """Handle POST request for virtual try-on"""
         try:
             # Validate input
             serializer = TryOnRequestSerializer(data=request.data)
+           
+
             if not serializer.is_valid():
                 return Response(
                     {'error': 'Invalid input', 'details': serializer.errors},
@@ -47,6 +50,9 @@ class TryOnAPIView(APIView):
             person_image = Image.open(person_image_file).convert('RGB')
             cloth_image = Image.open(cloth_image_file).convert('RGB')
             
+            # Store original person image dimensions for resizing output back
+            original_person_size = person_image.size  # (width, height)
+            
             # Get optional parameters
             cloth_type = serializer.validated_data.get('cloth_type', 'upper')
             category = serializer.validated_data.get('category', 'upperbody')
@@ -54,6 +60,49 @@ class TryOnAPIView(APIView):
             num_inference_steps = serializer.validated_data.get('num_inference_steps', 50)
             guidance_scale = serializer.validated_data.get('guidance_scale', 2.5)
             seed = serializer.validated_data.get('seed', 42)
+            color = serializer.validated_data.get('color', None)
+            
+            # Handle Top, Bottom, Dress parameters
+            top = serializer.validated_data.get('top', False)
+            bottom = serializer.validated_data.get('bottom', False)
+            dress = serializer.validated_data.get('dress', False)
+            
+            # Handle clothing_type parameter (alternative to top/bottom/dress booleans)
+            clothing_type = serializer.validated_data.get('clothing_type', '').lower().strip()
+            if clothing_type:
+                if clothing_type == 'top':
+                    top = True
+                    bottom = False
+                    dress = False
+                elif clothing_type == 'bottom':
+                    top = False
+                    bottom = True
+                    dress = False
+                elif clothing_type == 'dress':
+                    top = False
+                    bottom = False
+                    dress = True
+            
+            # Override cloth_type and category based on Top, Bottom, Dress parameters
+            # Priority: Dress > Bottom > Top > default
+            if dress:
+                cloth_type = 'overall'
+                category = 'dress'
+            elif bottom:
+                cloth_type = 'lower'
+                category = 'lowerbody'
+            elif top:
+                cloth_type = 'upper'
+                category = 'upperbody'
+            # If none are set, use existing cloth_type and category defaults
+            
+            # Debug logging
+            print(f"Final cloth_type: {cloth_type}, category: {category}, clothing_type: {clothing_type}, top: {top}, bottom: {bottom}, dress: {dress}")
+            
+            # Apply color change to cloth image if color parameter is provided and not 'none' or empty
+            # Color is mandatory, but if it's None, empty string, or 'none', skip color change
+            if color is not None and str(color).strip().lower() not in ['none', '']:
+                cloth_image = change_cloth_color(cloth_image, color)
             
             # Progress tracking
             progress_data = {'progress': 0.0, 'completed': False, 'result': None, 'error': None}
@@ -67,31 +116,7 @@ class TryOnAPIView(APIView):
                 try:
                     result_image = None
                     
-                    if model_name == 'catvton':
-                        wrapper = CatVTONWrapper()
-                        result_image = wrapper.generate(
-                            person_image=person_image,
-                            cloth_image=cloth_image,
-                            cloth_type=cloth_type,
-                            num_inference_steps=num_inference_steps,
-                            guidance_scale=guidance_scale,
-                            seed=seed,
-                            progress_callback=progress_callback,
-                        )
-                    elif model_name == 'ootdiffusion':
-                        # Determine model type based on category
-                        model_type = 'hd' if category == 'upperbody' else 'dc'
-                        wrapper = OOTDiffusionWrapper(model_type=model_type)
-                        result_image = wrapper.generate(
-                            person_image=person_image,
-                            cloth_image=cloth_image,
-                            category=category,
-                            num_steps=num_inference_steps,
-                            image_scale=guidance_scale,
-                            seed=seed,
-                            progress_callback=progress_callback,
-                        )
-                    elif model_name == 'idmvton':
+                    if model_name == 'idmvton':
                         wrapper = IDMVTONWrapper()
                         result_image = wrapper.generate(
                             person_image=person_image,
@@ -100,10 +125,15 @@ class TryOnAPIView(APIView):
                             denoise_steps=num_inference_steps,
                             seed=seed,
                             use_auto_mask=True,
+                            category=category,
                             progress_callback=progress_callback,
                         )
                     else:
                         raise ValueError(f"Unknown model name: {model_name}")
+                    
+                    # Resize result image back to original person image dimensions
+                    if result_image and original_person_size:
+                        result_image = result_image.resize(original_person_size, Image.LANCZOS)
                     
                     # Convert result to base64
                     buffered = io.BytesIO()
